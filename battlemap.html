@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Table battle map</title>
+<meta name="claude:search" content="A tabletop battle map and initiative tracker for running fantasy RPG combat. The DM screen tracks turn order, hit points and conditions, and moves, hides and reveals monster tokens; a second window shows a clean grid map, sized to real inches, on a display lying under the miniatures. Dark stone dungeon map with tokens, health bars and condition badges, like a virtual tabletop.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Alegreya+SC:wght@700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quiet tool at the game table: dark, legible, nothing extra on the players' screen
+   IDEA: the DM's screen beside a dungeon tile set lying under the minis
+   PICTURE: the battle map itself, filling the window
+   COLOUR and TYPE: slate night ground, torch gold for whose turn it is, blood red for harm; Alegreya
+   LAYOUT: tracker column left, map right; the table view is map only */
+:root{color-scheme:dark;--bg:#111317;--panel:#1a1d22;--panel2:#22262d;--line:#30353d;--ink:#ebe5d6;--mut:#9ba1a9;--gold:#f2b33d;--red:#e0483e;--amber:#e89a2c;--green:#57b36a;--blue:#5aa0e6}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Alegreya Sans",system-ui,sans-serif;overflow:hidden}
+h1,h2,h3{font-family:"Alegreya SC",Georgia,serif;font-weight:700;margin:0;letter-spacing:.01em}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:40px;cursor:pointer}
+button:hover{border-color:#4a515b}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+button.pri{background:var(--gold);color:#1b1407;border-color:var(--gold);font-weight:700}
+button.bad{color:#ffb1ab}
+input,select,textarea{background:#0e1013;border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-height:40px;font-size:16px;width:100%}
+input[type=checkbox]{width:20px;min-height:20px;accent-color:var(--gold)}
+label{font-size:14px;color:var(--mut);display:grid;gap:3px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.small{font-size:13px;color:var(--mut)}
+
+/* DM layout */
+.dm{display:grid;height:100vh;grid-template:"top top" auto "side main" minmax(0,1fr)/minmax(300px,370px) minmax(0,1fr)}
+.top{grid-area:top;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.top h1{font-size:22px;margin-right:auto}
+.round{font-family:"Alegreya SC",Georgia,serif;font-size:20px;color:var(--gold);white-space:nowrap}
+.side{grid-area:side;overflow:auto;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column}
+.list{list-style:none;margin:0;padding:6px}
+.list li{display:grid;grid-template-columns:52px minmax(0,1fr) auto 40px;gap:6px;align-items:center;padding:4px 6px;border-radius:10px;border:1px solid transparent;cursor:pointer}
+.list li:hover{background:var(--panel2)}
+.list li.sel{border-color:#4d5560;background:var(--panel2)}
+.list li.turn{box-shadow:inset 4px 0 0 var(--gold);background:#2a2518}
+.list li.down{opacity:.5}
+.list li input{padding:4px;min-height:34px;text-align:center}
+.nm{display:flex;gap:7px;align-items:center;overflow:hidden;white-space:nowrap}
+.nm i{flex:none;width:14px;height:14px;border-radius:50%;background:var(--c)}
+.nm span{overflow:hidden;text-overflow:ellipsis}
+.nm em{font-style:normal;font-size:12px;color:var(--mut);border:1px dashed var(--mut);border-radius:6px;padding:0 4px}
+.hp{font-variant-numeric:tabular-nums;font-size:14px;white-space:nowrap;text-align:right}
+.eye{min-height:34px;padding:0;width:40px;font-size:13px}
+.ed{border-top:1px solid var(--line);padding:12px;display:grid;gap:10px}
+.ed h2{font-size:19px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chips button{min-height:32px;padding:3px 8px;font-size:14px;border-radius:16px}
+.chips button.on{background:var(--k);border-color:var(--k);color:#111;font-weight:700}
+.dmg{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
+.main{grid-area:main;position:relative;overflow:auto;background:#0a0b0d}
+.hint{position:sticky;left:0;top:0;z-index:5;padding:6px 12px;font-size:13px;color:var(--mut);background:#0a0b0dd9}
+@media(max-width:820px){body{overflow:auto}.dm{height:auto;grid-template:"top" auto "main" 60vh "side" auto/minmax(0,1fr)}.side{border-right:0}}
+
+/* board, shared by both views */
+.board{position:absolute;left:0;top:0;background:#16140f center/100% 100% no-repeat;transform-origin:0 0}
+.grid{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,var(--gc) 1px,transparent 1px),linear-gradient(to bottom,var(--gc) 1px,transparent 1px);background-size:var(--cell) var(--cell)}
+.tok{position:absolute;touch-action:none}
+.disc{position:absolute;inset:6%;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:var(--fs);color:#fff;text-shadow:0 1px 2px #000}
+.tok.d .disc{background:radial-gradient(circle at 35% 30%,color-mix(in srgb,var(--c) 70%,#fff),var(--c) 55%,color-mix(in srgb,var(--c) 60%,#000));box-shadow:0 2px 6px #000a,inset 0 0 0 2px #0006}
+.tok.r .disc{border:max(3px,calc(var(--cell)*.08)) solid var(--c);box-shadow:0 0 10px var(--c),inset 0 0 8px var(--c)}
+.tok.turn::after{content:"";position:absolute;inset:-5%;border-radius:50%;border:max(3px,calc(var(--cell)*.07)) solid var(--gold);box-shadow:0 0 18px var(--gold);animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45}}
+.tok.dead .disc{filter:grayscale(1) brightness(.6)}
+.tok.dead .disc::after{content:"";position:absolute;inset:18%;background:linear-gradient(45deg,transparent 44%,var(--red) 44% 56%,transparent 56%),linear-gradient(-45deg,transparent 44%,var(--red) 44% 56%,transparent 56%)}
+.tok.hid{opacity:.5}.tok.hid .disc{outline:2px dashed #fff;outline-offset:2px}
+.tok.sel .disc{outline:3px solid #fff;outline-offset:3px}
+.bar{position:absolute;left:8%;right:8%;top:calc(100% + 1px);height:max(5px,calc(var(--cell)*.11));background:#000c;border-radius:4px;overflow:hidden;box-shadow:0 0 0 1px #000}
+.bar i{display:block;height:100%;background:var(--green)}
+.bar.bloodied i{background:var(--amber)}.bar.critical i{background:var(--red)}.bar.down i{background:#555}
+.cond{position:absolute;left:-10%;right:-10%;bottom:calc(100% + 1px);display:flex;flex-wrap:wrap-reverse;justify-content:center;gap:2px;pointer-events:none}
+.cond b{font-size:max(10px,calc(var(--cell)*.22));line-height:1.15;padding:0 .3em;border-radius:.5em;background:var(--k);color:#111;box-shadow:0 1px 2px #000}
+.vrect{position:absolute;border:2px dashed var(--gold);pointer-events:none;box-shadow:0 0 0 9999px #0007}
+.vrect span{position:absolute;left:4px;top:2px;font-size:12px;color:var(--gold)}
+
+/* table view */
+.tv{position:fixed;inset:0;overflow:hidden;background:#000}
+.tv.flip{transform:rotate(180deg)}
+.tv.idle{cursor:none}
+.banner{position:absolute;left:50%;top:10px;transform:translateX(-50%);padding:6px 18px;border-radius:20px;background:#000b;font-family:"Alegreya SC",Georgia,serif;font-size:22px;white-space:nowrap;z-index:3}
+.banner b{color:var(--gold)}
+.fsb{position:absolute;right:12px;bottom:12px;z-index:4;transition:opacity .4s}
+.tv.idle .fsb{opacity:0;pointer-events:none}
+.wait{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:10px;padding:20px;color:var(--mut)}
+.wait h1{color:var(--ink);font-size:40px}
+.cal{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#000e;border:1px solid var(--line);border-radius:12px;padding:16px;z-index:5;display:grid;gap:12px;justify-items:center;text-align:center}
+.ruler{display:flex;border:2px solid #fff;border-top:0}
+.ruler i{border-right:2px solid #fff;height:24px;font-style:normal;font-size:12px;display:flex;align-items:flex-end;justify-content:flex-end;padding:0 3px}
+.ruler i:last-child{border-right:0}
+.card{border:2px dashed var(--gold);border-radius:6px;display:grid;place-items:center;color:var(--gold);font-size:13px}
+
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:18px;width:min(560px,94vw);max-height:90vh}
+dialog::backdrop{background:#000a}
+dialog form,dialog .body{display:grid;gap:12px}
+dialog h2{font-size:22px}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:8px;margin:0}
+legend{color:var(--gold);padding:0 6px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2a2518;border:1px solid var(--gold);padding:10px 16px;border-radius:10px;z-index:99;max-width:90vw;opacity:0;transition:opacity .25s;pointer-events:none}
+.toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.tok.turn::after{animation:none}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<dialog id="dAdd"><form method="dialog" id="fAdd">
+  <h2>Add to the fight</h2>
+  <div class="g2">
+    <label>Name<input name="name" required value="Goblin" autocomplete="off"></label>
+    <label>How many<input name="count" type="number" min="1" max="20" value="1"></label>
+  </div>
+  <div class="g3">
+    <label>HP (number or dice)<input name="hp" value="2d6" autocomplete="off"></label>
+    <label>AC<input name="ac" type="number" value="13"></label>
+    <label>Init bonus<input name="ib" type="number" value="2"></label>
+  </div>
+  <div class="g3">
+    <label>Type<select name="kind"><option value="monster">Monster</option><option value="npc">NPC</option><option value="pc">Player character</option></select></label>
+    <label>Size<select name="size"><option value="1">Medium or small</option><option value="2">Large</option><option value="3">Huge</option><option value="4">Gargantuan</option></select></label>
+    <label>Colour<input name="color" type="color" value="#c0392b"></label>
+  </div>
+  <div class="g2">
+    <label>Initiative (blank rolls d20)<input name="init" type="number" placeholder="roll"></label>
+    <label>Token look<select name="style"><option value="d">Digital token</option><option value="r">Ring under a mini</option></select></label>
+  </div>
+  <label class="row" style="color:var(--ink)"><input type="checkbox" name="hidden" checked> Start hidden from players</label>
+  <div class="row" style="justify-content:flex-end"><button value="cancel" formnovalidate>Cancel</button><button class="pri" value="ok">Add</button></div>
+</form></dialog>
+
+<dialog id="dSet"><div class="body">
+  <div class="row"><h2 style="margin-right:auto">Map and table settings</h2><button id="closeSet">Done</button></div>
+  <fieldset><legend>Table display calibration</legend>
+    <div class="small">Goal: one grid square on the table display equals one real inch, so minis fit their squares. Open the table display first so it can report its screen size.</div>
+    <div class="g3">
+      <label>Square size (px)<input id="sCell" type="number" step="0.5" min="10"></label>
+      <label>Screen diagonal (in)<input id="sDiag" type="number" step="0.1" placeholder="e.g. 32"></label>
+      <label>&nbsp;<button id="sCalc">Calculate</button></label>
+    </div>
+    <div class="small" id="sScreen"></div>
+    <label class="row" style="color:var(--ink)"><input type="checkbox" id="sCal"> Show a ruler on the table display to fine tune</label>
+  </fieldset>
+  <fieldset><legend>Map</legend>
+    <div class="g2">
+      <label>Columns<input id="sCols" type="number" min="5" max="200"></label>
+      <label>Rows<input id="sRows" type="number" min="5" max="200"></label>
+    </div>
+    <label>Map image (stretched over the grid; rows follow the image shape)<input id="sImg" type="file" accept="image/*"></label>
+    <div class="g2">
+      <label>Grid lines<select id="sGrid"><option value="0">Off</option><option value=".12">Faint</option><option value=".25">Normal</option><option value=".45">Strong</option></select></label>
+      <label>Monster health on table<select id="sMon"><option value="bar">Exact bar</option><option value="state">Healthy, bloodied or near death</option><option value="none">Hidden</option></select></label>
+    </div>
+    <label class="row" style="color:var(--ink)"><input type="checkbox" id="sFlip"> Turn the table display upside down</label>
+    <label class="row" style="color:var(--ink)"><input type="checkbox" id="sBan"> Show round and turn on the table display</label>
+  </fieldset>
+  <fieldset><legend>Encounter</legend>
+    <div class="row">
+      <button id="sClear">Clear monsters, keep party</button>
+      <button id="sExport">Export file</button>
+      <label class="row" style="color:var(--ink)"><button type="button" onclick="this.nextElementSibling.click()">Import file</button><input id="sImport" type="file" accept=".json,application/json" hidden></label>
+      <button class="bad" id="sReset">Blank map</button>
+    </div>
+  </fieldset>
+</div></dialog>
+
+<dialog id="dOpen"><div class="body">
+  <h2>Open the table display</h2>
+  <p>This browser blocked the new window. Open this address in another window or tab of the same browser, drag it onto the table screen, then press F for full screen.</p>
+  <input id="oUrl" readonly>
+  <div class="row" style="justify-content:flex-end"><button id="oCopy">Copy</button><button class="pri" id="oClose">Close</button></div>
+</div></dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const COND={concentrating:['Conc','#5aa0e6'],blinded:['Blind','#b8bec6'],charmed:['Charm','#e57ab8'],deafened:['Deaf','#9aa0a8'],frightened:['Fear','#b07be0'],grappled:['Grap','#c98d4a'],incapacitated:['Incap','#d0a24a'],invisible:['Invis','#7fd3e6'],paralyzed:['Para','#e6d34a'],petrified:['Stone','#b3aa98'],poisoned:['Pois','#5bbf5b'],prone:['Prone','#d08a62'],restrained:['Restr','#e08a4a'],stunned:['Stun','#f0e05a'],unconscious:['Unc','#7d8ee0'],exhaustion:['Exh','#a98563'],blessed:['Bless','#f2d27a'],hexed:['Hex','#b87ae0']};
+const KEY='dmtool-state',BGKEY='dmtool-bg',PUBKEY='dmtool-public',CH='dmtool-v1';
+const IS_TABLE=location.hash==='#map';
+addEventListener('hashchange',()=>location.reload());
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
+let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),4000)}
+
+/* ---------- sample dungeon drawn on a canvas ---------- */
+const ROOMS=[[2,2,8,6],[14,2,10,8],[4,12,11,6],[20,12,8,6],[10,4,4,2],[6,8,2,4],[15,14,5,2],[21,10,2,2]];
+function sampleBG(cols,rows){
+  const px=40,c=document.createElement('canvas');c.width=cols*px;c.height=rows*px;const g=c.getContext('2d');
+  let seed=7;const rnd=()=>((seed=(seed*16807)%2147483647)/2147483647);
+  const floor=new Set();ROOMS.forEach(([x,y,w,h])=>{for(let i=x;i<x+w;i++)for(let j=y;j<y+h;j++)floor.add(i+','+j)});
+  g.fillStyle='#17140f';g.fillRect(0,0,c.width,c.height);
+  for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
+    if(floor.has(i+','+j)){const l=30+rnd()*7;g.fillStyle=`hsl(32 10% ${l}%)`;g.fillRect(i*px,j*px,px,px);g.fillStyle='#0002';g.fillRect(i*px+px-3,j*px,3,px);g.fillRect(i*px,j*px+px-3,px,3)}
+    else if(rnd()<.25){g.fillStyle='#1f1b15';g.fillRect(i*px+rnd()*20,j*px+rnd()*20,8+rnd()*14,6+rnd()*10)}
+  }
+  g.fillStyle='#0b0907';
+  for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){if(!floor.has(i+','+j))continue;const x=i*px,y=j*px;
+    if(!floor.has(i+','+(j-1)))g.fillRect(x-3,y-5,px+6,7);if(!floor.has(i+','+(j+1)))g.fillRect(x-3,y+px-2,px+6,7);
+    if(!floor.has((i-1)+','+j))g.fillRect(x-5,y-3,7,px+6);if(!floor.has((i+1)+','+j))g.fillRect(x+px-2,y-3,7,px+6)}
+  return c.toDataURL('image/jpeg',.85);
+}
+
+/* ---------- state ---------- */
+function sample(){
+  let n=0;const T=o=>({id:'t'+(++n),kind:'monster',init:10,ib:0,hp:7,max:7,temp:0,ac:13,cond:[],hidden:false,x:0,y:0,size:1,color:'#b8322a',style:'d',notes:'',ref:null,...o});
+  const tokens=[
+    T({name:'Mira',kind:'pc',init:19,ib:4,hp:22,max:27,ac:15,x:9,y:13,color:'#4a90e2',style:'r'}),
+    T({name:'Brannoc',kind:'pc',init:8,ib:1,hp:31,max:44,ac:18,x:13,y:14,color:'#e2a74a',style:'r'}),
+    T({name:'Sefa',kind:'pc',init:12,ib:0,hp:6,max:30,ac:16,x:8,y:15,color:'#e0e0e0',style:'r',cond:['prone']}),
+    T({name:'Wick',kind:'pc',init:15,ib:2,hp:18,max:20,ac:12,x:6,y:14,color:'#a066e0',style:'r',cond:['concentrating']}),
+    T({name:'Goblin 1',init:17,ib:2,x:16,y:13,cond:['frightened']}),
+    T({name:'Goblin 2',init:14,ib:2,hp:3,x:15,y:15}),
+    T({name:'Goblin 3',init:10,ib:2,hp:0,x:18,y:6}),
+    T({name:'Goblin Boss',init:16,ib:2,hp:21,max:21,ac:17,x:19,y:14,color:'#8e1f1a'}),
+    T({name:'Bugbear',init:13,ib:2,hp:27,max:27,ac:16,x:24,y:15,size:2,color:'#6b3b1f',hidden:true,notes:'Waiting behind the door. Surprise attack: +2d6 damage.'})];
+  return {v:1,seq:n,map:{cols:30,rows:20,cell:48,grid:.25,sample:true,bgv:0},view:{x:0,y:0},display:{w:1440,h:900,sw:1440,sh:900,seen:false},
+    opts:{mon:'state',flip:false,banner:true,cal:false,diag:''},combat:{round:2,turn:'t2'},tokens};
+}
+function blank(){const s=sample();s.tokens=[];s.map.sample=false;s.combat={round:1,turn:null};return s}
+
+/* public view of a token: what the players' screen is allowed to know */
+function hpState(t){if(t.hp<=0)return'down';const p=t.hp/t.max;return p>.5?'ok':p>.25?'bloodied':'critical'}
+function pubTok(t,mon,dm){
+  const st=hpState(t),showBar=t.kind==='pc'||dm||mon!=='none';
+  const exact=t.kind==='pc'||dm||mon==='bar';
+  return {id:t.id,name:t.name,label:abbr(t.name),kind:t.kind,x:t.x,y:t.y,size:t.size,color:t.color,style:t.style,cond:t.cond.slice(),
+    dead:t.kind!=='pc'&&t.hp<=0,hid:!!t.hidden,bar:showBar?(exact?Math.round(clamp(t.hp/t.max,0,1)*100):100):null,st};
+}
+function abbr(n){return String(n).trim().split(/\s+/).map(w=>/^\d+$/.test(w)?w:w[0]).join('').slice(0,3).toUpperCase()}
+function tokHTML(p,cell,turnId,sel){
+  const s=p.size*cell,cls=['tok',p.style,p.dead?'dead':'',p.id===turnId?'turn':'',p.hid?'hid':'',p.id===sel?'sel':''].join(' ');
+  const bar=p.bar==null?'':`<div class="bar ${p.st}"><i style="width:${p.bar}%"></i></div>`;
+  const cond=p.cond.length?`<div class="cond">${p.cond.filter(k=>COND[k]).map(k=>`<b style="--k:${COND[k][1]}">${COND[k][0]}</b>`).join('')}</div>`:'';
+  return `<div class="${cls}" data-id="${esc(p.id)}" title="${esc(p.name)}" style="left:${p.x*cell}px;top:${p.y*cell}px;width:${s}px;height:${s}px;--cell:${cell}px;--c:${esc(p.color)};--fs:${Math.max(11,s*.3)}px"><div class="disc">${p.style==='d'?esc(p.label):''}</div>${bar}${cond}</div>`;
+}
+function boardInner(map,cell){return `<div class="grid" style="--gc:rgba(255,255,255,${+map.grid||0});--cell:${cell}px"></div><div class="toks"></div>`}
+
+/* ---------- sync: BroadcastChannel + direct window messages + storage events ---------- */
+let bc=null;try{bc=new BroadcastChannel(CH)}catch(e){}
+let popup=null;
+function send(m){try{bc&&bc.postMessage(m)}catch(e){}try{popup&&!popup.closed&&popup.postMessage(m,'*')}catch(e){}try{window.opener&&window.opener.postMessage(m,'*')}catch(e){}}
+function listen(fn){if(bc)bc.onmessage=e=>fn(e.data);addEventListener('message',e=>{if(e.data&&e.data.app===CH&&(e.source===popup||e.source===window.opener))fn(e.data)})}
+
+IS_TABLE?tableView():dmView();
+
+/* ================= TABLE (players') VIEW ================= */
+function tableView(){
+  document.title='Table display';
+  $('#app').innerHTML=`<div class="tv" id="tv"><div class="board" id="board"></div><div class="banner" id="ban" hidden></div><div class="cal" id="cal" hidden></div>
+    <div class="wait" id="wait"><h1>Table display</h1><p>Waiting for the DM screen. Keep the DM window open in this same browser.</p></div>
+    <button class="fsb" id="fs">Full screen (F)</button></div>`;
+  let P=null,bgv=-1,bgSample=false,idleT;
+  const tv=$('#tv'),board=$('#board');
+  try{P=JSON.parse(ls.get(PUBKEY)||'null')}catch(e){}
+  function report(){send({app:CH,type:'display',w:innerWidth,h:innerHeight,sw:screen.width,sh:screen.height})}
+  function setBG(){
+    if(!P)return;
+    if(P.map.sample){if(!bgSample){board.style.backgroundImage=`url(${sampleBG(P.map.cols,P.map.rows)})`;bgSample=true;bgv=-1}return}
+    bgSample=false;
+    if(bgv!==P.map.bgv){const d=ls.get(BGKEY);if(d&&P.map.bgv){board.style.backgroundImage=`url(${d})`;bgv=P.map.bgv}else if(!P.map.bgv){board.style.backgroundImage='none';bgv=0}}
+  }
+  function draw(){
+    $('#wait').hidden=!!P;if(!P)return;
+    const c=P.map.cell;setBG();
+    tv.classList.toggle('flip',!!P.opts.flip);
+    board.style.width=P.map.cols*c+'px';board.style.height=P.map.rows*c+'px';
+    board.style.transform=`translate(${-P.view.x*c}px,${-P.view.y*c}px)`;
+    if(!board.firstChild||board.dataset.k!==P.map.grid+'/'+c){board.innerHTML=boardInner(P.map,c);board.dataset.k=P.map.grid+'/'+c}
+    board.querySelector('.toks').innerHTML=P.tokens.map(t=>tokHTML(t,c,P.turn,null)).join('');
+    const ban=$('#ban'),cur=P.tokens.find(t=>t.id===P.turn);
+    ban.hidden=!P.opts.banner;ban.innerHTML=`Round ${P.round}${cur?` · <b>${esc(cur.name)}</b>'s turn`:''}`;
+    const cal=$('#cal');cal.hidden=!P.opts.cal;
+    if(P.opts.cal)cal.innerHTML=`<h2>Calibrate</h2><div>Each square should measure exactly 1 inch. Hold a ruler against this one.</div>
+      <div class="ruler">${[1,2,3,4,5,6].map(i=>`<i style="width:${c}px">${i}"</i>`).join('')}</div>
+      <div class="card" style="width:${3.37*c}px;height:${2.125*c}px">a bank card fits this box</div>
+      <div class="small">Square: ${c}px · screen ${screen.width}×${screen.height} · change size on the DM screen</div>`;
+  }
+  listen(m=>{if(!m)return;if(m.type==='state'){P=m.state;draw()}else if(m.type==='bg'){if(m.data){ls.set(BGKEY,m.data);board.style.backgroundImage=`url(${m.data})`;bgv=m.v;bgSample=false}}else if(m.type==='hello-dm'){report()}});
+  addEventListener('storage',e=>{if(e.key===PUBKEY&&e.newValue){try{P=JSON.parse(e.newValue);draw()}catch(x){}}else if(e.key===BGKEY){bgv=-1;draw()}});
+  addEventListener('resize',()=>{report();draw()});
+  async function fs(){try{document.fullscreenElement?await document.exitFullscreen():await document.documentElement.requestFullscreen()}catch(e){}try{navigator.wakeLock&&await navigator.wakeLock.request('screen')}catch(e){}}
+  $('#fs').onclick=fs;addEventListener('keydown',e=>{if(e.key==='f'||e.key==='F')fs()});
+  const wake=()=>{tv.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>tv.classList.add('idle'),2500)};addEventListener('pointermove',wake);wake();
+  draw();send({app:CH,type:'hello'});report();
+}
+
+/* ================= DM VIEW ================= */
+function dmView(){
+  let S;try{S=JSON.parse(ls.get(KEY)||'null')}catch(e){}
+  if(!S||S.v!==1)S=sample();
+  let BG=S.map.sample?sampleBG(S.map.cols,S.map.rows):(ls.get(BGKEY)||null);
+  let sel=S.combat.turn,undo=[],drag=null,dc=40,raf=0;
+  $('#app').innerHTML=`<div class="dm">
+    <header class="top"><h1>Battle map</h1>
+      <span class="round" id="round"></span>
+      <button id="prev" title="Previous turn">Back</button><button class="pri" id="next" title="Next turn (N)">Next turn</button>
+      <button id="add">Add</button><button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="open">Open table display</button><button id="set">Settings</button></header>
+    <aside class="side"><ul class="list" id="list"></ul><section class="ed" id="ed"></section>
+      <p class="small" style="padding:0 12px 12px;margin:0">Sample encounter loaded so you can try it. Settings → Blank map clears it.</p></aside>
+    <main class="main" id="main"><div class="hint">Drag tokens to move. Drag empty floor to slide the gold box, which is what the table shows. Keys: N next turn, H hide/show, arrows move.</div>
+      <div style="position:relative" id="wrap"><div class="board" id="board"></div></div></main></div>`;
+  const board=$('#board');
+  const byId=id=>S.tokens.find(t=>t.id===id);
+  const order=()=>S.tokens.slice().sort((a,b)=>(b.init-a.init)||(b.ib-a.ib)||a.name.localeCompare(b.name));
+  const acts=t=>t.kind==='pc'||t.hp>0;
+  function save(){ls.set(KEY,JSON.stringify(S))}
+  function pushUndo(){undo.push(JSON.stringify(S));if(undo.length>60)undo.shift()}
+  function commit(fn,opt={}){pushUndo();fn();after(opt)}
+  function after(opt={}){save();render(opt);publish()}
+  function publish(){
+    const state={map:{cols:S.map.cols,rows:S.map.rows,cell:S.map.cell,grid:S.map.grid,sample:S.map.sample,bgv:S.map.bgv},view:S.view,
+      opts:{flip:S.opts.flip,banner:S.opts.banner,cal:S.opts.cal},round:S.combat.round,
+      turn:(byId(S.combat.turn)&&!byId(S.combat.turn).hidden)?S.combat.turn:null,
+      tokens:order().filter(t=>!t.hidden).map(t=>pubTok(t,S.opts.mon,false))};
+    ls.set(PUBKEY,JSON.stringify(state));send({app:CH,type:'state',state});
+  }
+  function sendBG(){if(!S.map.sample&&BG)send({app:CH,type:'bg',data:BG,v:S.map.bgv})}
+  function setBG(){board.style.backgroundImage=BG?`url(${BG})`:'none'}
+
+  function render(opt={}){
+    const cur=byId(S.combat.turn);
+    $('#round').textContent=`Round ${S.combat.round}`;
+    $('#list').innerHTML=order().map(t=>{const st=hpState(t);return `<li class="${t.id===sel?'sel':''} ${t.id===S.combat.turn?'turn':''} ${acts(t)?'':'down'}" data-id="${t.id}">
+      <input type="number" value="${t.init}" data-f="init" aria-label="Initiative for ${esc(t.name)}">
+      <span class="nm"><i style="--c:${esc(t.color)}"></i><span>${esc(t.name)}</span>${t.hidden?'<em>hidden</em>':''}</span>
+      <span class="hp" style="color:${st==='ok'?'var(--ink)':st==='bloodied'?'var(--amber)':'var(--red)'}">${t.hp}/${t.max}${t.temp?` +${t.temp}`:''}</span>
+      <button class="eye" data-a="eye" title="${t.hidden?'Reveal to players':'Hide from players'} (H)">${t.hidden?'Show':'Hide'}</button></li>`}).join('')||'<li class="small" style="display:block">No one here yet. Press Add.</li>';
+    if(!opt.keepEd)renderEd();
+    renderBoard();
+    $('#next').textContent=cur?'Next turn':'Start combat';
+  }
+  function renderEd(){
+    const t=byId(sel),ed=$('#ed');
+    if(!t){ed.innerHTML='<p class="small" style="margin:0">Pick someone in the list or on the map to edit them.</p>';return}
+    ed.innerHTML=`<div class="row"><h2 style="margin-right:auto">${esc(t.name)}</h2><span class="small">AC ${t.ac}</span></div>
+      <div class="dmg"><input id="amt" type="number" min="0" placeholder="Amount" aria-label="Damage or healing amount"><button class="bad" data-a="dmg">Damage</button><button data-a="heal">Heal</button></div>
+      <div class="g3"><label>HP<input type="number" data-f="hp" value="${t.hp}"></label><label>Max HP<input type="number" data-f="max" value="${t.max}"></label><label>Temp HP<input type="number" data-f="temp" value="${t.temp}"></label></div>
+      <div class="chips">${Object.entries(COND).map(([k,[a,c]])=>`<button data-cond="${k}" class="${t.cond.includes(k)?'on':''}" style="--k:${c}">${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>
+      <div class="g2"><label>Name<input data-f="name" value="${esc(t.name)}"></label><label>AC<input type="number" data-f="ac" value="${t.ac}"></label></div>
+      <div class="g3"><label>Type<select data-f="kind">${['monster','npc','pc'].map(k=>`<option value="${k}" ${t.kind===k?'selected':''}>${k==='pc'?'Player':k==='npc'?'NPC':'Monster'}</option>`).join('')}</select></label>
+        <label>Size<select data-f="size">${[1,2,3,4].map(n=>`<option value="${n}" ${t.size==n?'selected':''}>${n}×${n}</option>`).join('')}</select></label>
+        <label>Look<select data-f="style"><option value="d" ${t.style==='d'?'selected':''}>Token</option><option value="r" ${t.style==='r'?'selected':''}>Ring</option></select></label></div>
+      <div class="g2"><label>Colour<input type="color" data-f="color" value="${esc(t.color)}"></label><label>Init bonus<input type="number" data-f="ib" value="${t.ib}"></label></div>
+      <label>DM notes (never shown to players)<textarea data-f="notes" rows="2">${esc(t.notes)}</textarea></label>
+      <div class="row"><button data-a="eye">${t.hidden?'Reveal to players':'Hide from players'}</button><button data-a="dup">Duplicate</button><button class="bad" data-a="del">Remove</button></div>`;
+  }
+  function renderBoard(){
+    const main=$('#main'),m=S.map;
+    dc=clamp(Math.floor(Math.min((main.clientWidth-8)/m.cols,(main.clientHeight-40)/m.rows)),16,72);
+    $('#wrap').style.width=m.cols*dc+'px';$('#wrap').style.height=m.rows*dc+'px';
+    board.style.width=m.cols*dc+'px';board.style.height=m.rows*dc+'px';
+    if(board.dataset.k!==m.grid+'/'+dc){board.innerHTML=boardInner(m,dc)+'<div class="vrect" id="vr"><span>Table view</span></div>';board.dataset.k=m.grid+'/'+dc}
+    board.querySelector('.toks').innerHTML=order().slice().reverse().map(t=>tokHTML(pubTok(t,'bar',true),dc,S.combat.turn,sel)).join('');
+    const d=S.display,vw=d.w/m.cell,vh=d.h/m.cell,vr=$('#vr');
+    vr.style.cssText=`left:${S.view.x*dc}px;top:${S.view.y*dc}px;width:${vw*dc}px;height:${vh*dc}px`;
+  }
+  function frame(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;render({keepEd:true});publish()})}
+
+  function next(dir){
+    const o=order().filter(acts);if(!o.length)return;
+    let i=o.findIndex(t=>t.id===S.combat.turn);
+    if(i<0){S.combat.turn=o[0].id}else{let j=i+dir;if(j>=o.length){j=0;S.combat.round++}if(j<0){j=o.length-1;S.combat.round=Math.max(1,S.combat.round-1)}S.combat.turn=o[j].id}
+    sel=S.combat.turn;
+  }
+  function harm(t,n){
+    if(!(n>0))return;const a=Math.min(t.temp,n);t.temp-=a;const rest=n-a;t.hp=Math.max(0,t.hp-rest);
+    if(t.cond.includes('concentrating')&&n>0)toast(`${t.name} took ${n} while concentrating: Con save DC ${Math.max(10,Math.floor(n/2))}`);
+    if(t.hp===0&&t.kind==='pc'&&!t.cond.includes('unconscious')){t.cond.push('unconscious');toast(`${t.name} drops to 0 HP and falls unconscious`)}
+  }
+  function free(size,cx,cy){
+    const occ=(x,y)=>S.tokens.some(t=>x<t.x+t.size&&x+size>t.x&&y<t.y+t.size&&y+size>t.y);
+    for(let r=0;r<40;r++)for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++){if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
+      const x=Math.round(cx)+dx,y=Math.round(cy)+dy;if(x>=0&&y>=0&&x+size<=S.map.cols&&y+size<=S.map.rows&&!occ(x,y))return[x,y]}
+    return[0,0];
+  }
+  function roll(s){s=String(s).replace(/\s/g,'');const m=s.match(/^(\d*)d(\d+)([+-]\d+)?$/i);if(!m)return Math.max(1,parseInt(s)||1);
+    let n=+(m[1]||1),tot=+(m[3]||0);for(let i=0;i<n;i++)tot+=1+Math.floor(Math.random()*+m[2]);return Math.max(1,tot)}
+
+  /* tracker + editor events */
+  $('#list').addEventListener('click',e=>{const li=e.target.closest('li[data-id]');if(!li)return;const t=byId(li.dataset.id);
+    if(e.target.dataset.a==='eye'){commit(()=>{t.hidden=!t.hidden});return}
+    if(e.target.tagName==='INPUT')return;sel=t.id;render()});
+  $('#list').addEventListener('change',e=>{const li=e.target.closest('li[data-id]');if(!li)return;const t=byId(li.dataset.id);commit(()=>{t.init=+e.target.value||0})});
+  $('#ed').addEventListener('click',e=>{const t=byId(sel);if(!t)return;const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.cond){const k=b.dataset.cond;commit(()=>{t.cond=t.cond.includes(k)?t.cond.filter(c=>c!==k):[...t.cond,k]});return}
+    const a=b.dataset.a,n=Math.abs(parseInt($('#amt').value)||0);
+    if(a==='dmg')commit(()=>harm(t,n));
+    if(a==='heal')commit(()=>{if(n>0){t.hp=Math.min(t.max,t.hp+n);if(t.hp>0)t.cond=t.cond.filter(c=>c!=='unconscious')}});
+    if(a==='eye')commit(()=>{t.hidden=!t.hidden});
+    if(a==='dup')commit(()=>{const c=JSON.parse(JSON.stringify(t));c.id='t'+(++S.seq);const[x,y]=free(t.size,t.x,t.y);c.x=x;c.y=y;c.name=t.name.replace(/(\d+)$/,'')+' '+(S.tokens.length+1);c.name=c.name.replace(/\s+/g,' ');S.tokens.push(c);sel=c.id});
+    if(a==='del')commit(()=>{S.tokens=S.tokens.filter(x=>x!==t);if(S.combat.turn===t.id)S.combat.turn=null;sel=null;toast(`${t.name} removed. Undo brings them back.`)});
+  });
+  $('#ed').addEventListener('change',e=>{const f=e.target.dataset.f,t=byId(sel);if(!f||!t)return;let v=e.target.value;
+    if(['hp','max','temp','ac','ib','size'].includes(f))v=Math.max(f==='ib'?-10:0,parseInt(v)||0);
+    commit(()=>{t[f]=v;if(f==='max'&&t.max<1)t.max=1;if(f==='size'){t.x=Math.min(t.x,S.map.cols-v);t.y=Math.min(t.y,S.map.rows-v)}},{keepEd:f==='notes'})});
+  $('#ed').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='amt'){e.preventDefault();$('#ed [data-a=dmg]').click()}});
+
+  /* map dragging */
+  const cellAt=e=>{const r=board.getBoundingClientRect();return[(e.clientX-r.left)/dc,(e.clientY-r.top)/dc]};
+  board.addEventListener('pointerdown',e=>{const tk=e.target.closest('.tok'),[cx,cy]=cellAt(e);pushUndo();
+    if(tk){const t=byId(tk.dataset.id);sel=t.id;drag={t,ox:cx-t.x,oy:cy-t.y,moved:false};renderEd()}
+    else drag={view:true,sx:cx,sy:cy,vx:S.view.x,vy:S.view.y,moved:false};
+    board.setPointerCapture(e.pointerId);frame()});
+  board.addEventListener('pointermove',e=>{if(!drag)return;const[cx,cy]=cellAt(e);
+    if(drag.t){const t=drag.t,x=clamp(Math.round(cx-drag.ox),0,S.map.cols-t.size),y=clamp(Math.round(cy-drag.oy),0,S.map.rows-t.size);if(x!==t.x||y!==t.y){t.x=x;t.y=y;drag.moved=true;frame()}}
+    else{const x=Math.max(0,Math.round(drag.vx+cx-drag.sx)),y=Math.max(0,Math.round(drag.vy+cy-drag.sy));if(x!==S.view.x||y!==S.view.y){S.view.x=x;S.view.y=y;drag.moved=true;frame()}}});
+  const end=()=>{if(!drag)return;if(!drag.moved)undo.pop();drag=null;save()};
+  board.addEventListener('pointerup',end);board.addEventListener('pointercancel',end);
+
+  /* top bar */
+  $('#next').onclick=()=>commit(()=>next(1));
+  $('#prev').onclick=()=>commit(()=>next(-1));
+  $('#undo').onclick=doUndo;
+  function doUndo(){const s=undo.pop();if(!s){toast('Nothing to undo');return}const bgv=S.map.bgv;S=JSON.parse(s);if(S.map.bgv!==bgv){toast('Undo kept the current map image')}S.map.bgv=bgv;after()}
+  $('#open').onclick=()=>{const url=location.href.split('#')[0]+'#map';
+    try{popup=window.open(url,'dmtable','popup,width=1200,height=800')}catch(e){popup=null}
+    if(!popup){$('#oUrl').value=url;$('#dOpen').showModal()}else setTimeout(()=>{publish();sendBG()},600)};
+  $('#oCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#oUrl').value);toast('Copied')}catch(e){$('#oUrl').select()}};
+  $('#oClose').onclick=()=>$('#dOpen').close();
+
+  /* add dialog */
+  $('#add').onclick=()=>{$('#fAdd').reset();$('#dAdd').showModal();$('#fAdd [name=name]').select()};
+  $('#fAdd [name=kind]').onchange=e=>{const pc=e.target.value==='pc',f=$('#fAdd').elements;f.style.value=pc?'r':'d';f.hidden.checked=!pc;f.color.value=pc?'#4a90e2':'#c0392b'};
+  $('#dAdd').addEventListener('close',()=>{if($('#dAdd').returnValue!=='ok')return;const f=Object.fromEntries(new FormData($('#fAdd')));
+    const n=clamp(parseInt(f.count)||1,1,20),base=f.name.trim()||'Monster',size=+f.size;
+    const used=S.tokens.map(t=>t.name.match(new RegExp('^'+base.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+' (\\d+)$'))).filter(Boolean).map(m=>+m[1]);
+    let k=used.length?Math.max(...used):0;
+    commit(()=>{for(let i=0;i<n;i++){const hp=roll(f.hp),ib=parseInt(f.ib)||0;
+      const cx=S.view.x+S.display.w/S.map.cell/2,cy=S.view.y+S.display.h/S.map.cell/2,[x,y]=free(size,clamp(cx,0,S.map.cols-1),clamp(cy,0,S.map.rows-1));
+      const t={id:'t'+(++S.seq),name:n>1||used.length?`${base} ${++k}`:base,kind:f.kind,init:f.init===''?1+Math.floor(Math.random()*20)+ib:+f.init,ib,hp,max:hp,temp:0,ac:parseInt(f.ac)||10,
+        cond:[],hidden:!!f.hidden,x,y,size,color:f.color,style:f.style,notes:'',ref:null};S.tokens.push(t);sel=t.id}});
+    toast(n>1?`${n} added${f.hidden?', hidden':''}. Drag them into place.`:`Added${f.hidden?', hidden':''}. Drag into place.`)});
+
+  /* settings */
+  const sy=()=>{$('#sCell').value=S.map.cell;$('#sDiag').value=S.opts.diag||'';$('#sCal').checked=S.opts.cal;$('#sCols').value=S.map.cols;$('#sRows').value=S.map.rows;
+    $('#sGrid').value=String(S.map.grid);$('#sMon').value=S.opts.mon;$('#sFlip').checked=S.opts.flip;$('#sBan').checked=S.opts.banner;
+    const d=S.display;$('#sScreen').textContent=d.seen?`Table display reports a ${d.sw}×${d.sh} screen, window ${d.w}×${d.h}, so it shows about ${(d.w/S.map.cell).toFixed(1)}×${(d.h/S.map.cell).toFixed(1)} squares.`:'Table display not open yet, so its screen size is unknown.'};
+  $('#set').onclick=()=>{sy();$('#dSet').showModal()};$('#closeSet').onclick=()=>$('#dSet').close();
+  const on=(id,fn)=>$(id).addEventListener('change',e=>{commit(()=>fn(e.target));sy()});
+  on('#sCell',el=>S.map.cell=clamp(+el.value||48,10,400));
+  on('#sDiag',el=>S.opts.diag=el.value);
+  $('#sCalc').onclick=()=>{const d=S.display,dg=parseFloat($('#sDiag').value);if(!(dg>0)){toast('Enter the screen diagonal in inches');return}
+    if(!d.seen)toast('Using this screen\'s size because the table display has not reported yet');
+    const sw=d.seen?d.sw:screen.width,sh=d.seen?d.sh:screen.height;commit(()=>{S.opts.diag=dg;S.map.cell=Math.round(Math.hypot(sw,sh)/dg*10)/10;S.opts.cal=true});sy()};
+  on('#sCal',el=>S.opts.cal=el.checked);
+  on('#sCols',el=>{S.map.cols=clamp(parseInt(el.value)||30,5,200);if(S.map.sample){BG=sampleBG(S.map.cols,S.map.rows);setBG()}});
+  on('#sRows',el=>{S.map.rows=clamp(parseInt(el.value)||20,5,200);if(S.map.sample){BG=sampleBG(S.map.cols,S.map.rows);setBG()}});
+  on('#sGrid',el=>S.map.grid=+el.value);on('#sMon',el=>S.opts.mon=el.value);on('#sFlip',el=>S.opts.flip=el.checked);on('#sBan',el=>S.opts.banner=el.checked);
+  $('#sImg').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{
+      commit(()=>{BG=r.result;S.map.sample=false;S.map.bgv=Date.now();S.map.rows=clamp(Math.round(S.map.cols*img.height/img.width),5,200)});
+      if(!ls.set(BGKEY,BG))toast('Map image is too large to remember after a reload; it still shows now.');setBG();sendBG();sy()};img.src=r.result};r.readAsDataURL(f)});
+  $('#sClear').onclick=()=>{commit(()=>{S.tokens=S.tokens.filter(t=>t.kind==='pc');S.combat={round:1,turn:null}});toast('Monsters cleared. Undo restores them.')};
+  $('#sReset').onclick=()=>{commit(()=>{const d=S.display;S=blank();S.display=d;BG=null});setBG();toast('Blank map. Undo restores the old one.')};
+  $('#sExport').onclick=()=>{const blob=new Blob([JSON.stringify({app:'dmtool',state:S,bg:S.map.sample?null:BG})],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='encounter.json';document.body.appendChild(a);a.click();a.remove()};
+  $('#sImport').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;f.text().then(txt=>{try{const o=JSON.parse(txt);if(!o.state||o.state.v!==1)throw 0;
+    commit(()=>{const d=S.display;S=o.state;S.display=d;BG=o.bg||(S.map.sample?sampleBG(S.map.cols,S.map.rows):null)});if(o.bg)ls.set(BGKEY,o.bg);setBG();sendBG();sy();toast('Encounter imported')}catch(x){toast('That file is not an encounter export')}})});
+
+  /* keys */
+  addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();doUndo();return}
+    if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||document.querySelector('dialog[open]'))return;
+    const t=byId(sel);
+    if(e.key==='n'||e.key==='N'){commit(()=>next(1))}
+    else if((e.key==='h'||e.key==='H')&&t){commit(()=>{t.hidden=!t.hidden})}
+    else if(t&&e.key.startsWith('Arrow')){e.preventDefault();const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+      commit(()=>{t.x=clamp(t.x+d[0],0,S.map.cols-t.size);t.y=clamp(t.y+d[1],0,S.map.rows-t.size)},{keepEd:true})}
+  });
+
+  listen(m=>{if(!m)return;if(m.type==='hello'){publish();sendBG()}else if(m.type==='display'){S.display={w:m.w,h:m.h,sw:m.sw,sh:m.sh,seen:true};save();renderBoard();if($('#dSet').open)sy()}});
+  addEventListener('resize',renderBoard);
+  setBG();render();publish();send({app:CH,type:'hello-dm'});
+}
+}
+</script>
+</body>
+</html>
